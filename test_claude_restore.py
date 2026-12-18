@@ -235,6 +235,23 @@ class RestoreTest(unittest.TestCase):
                              ["rclone", "copy", str(target), "gdrive:claude"])
             self.assertTrue(target.exists())
 
+    def test_open_for_upload_opens_drive_then_folder(self):
+        with mock.patch.object(cr.subprocess, "run") as run:
+            self.assertTrue(cr.open_for_upload(self.root / "x.zip"))
+        self.assertEqual([c.args[0] for c in run.call_args_list],
+                         [["xdg-open", cr.DRIVE_URL], ["xdg-open", str(self.root)]])
+
+    def test_open_for_upload_reports_failure(self):
+        with mock.patch.object(cr.subprocess, "run", side_effect=FileNotFoundError("xdg-open")):
+            self.assertFalse(cr.open_for_upload(self.root / "x.zip"))
+
+    def test_failed_export_leaves_no_partial_zip(self):
+        self.add_transcript("a")
+        target = self.root / "out.zip"
+        with mock.patch.object(cr.zipfile.ZipFile, "write", side_effect=OSError("disk full")):
+            self.assertEqual(cr.export(target), 1)
+        self.assertFalse(target.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -40,6 +41,7 @@ SERVICE = "claude-restore-snapshot.service"
 GRACE_SECONDS = 150
 KEEP_SNAPSHOTS = 10
 PICKER_LIMIT = 15
+DRIVE_URL = "https://drive.google.com/drive/my-drive"
 
 
 def boot_id():
@@ -295,6 +297,7 @@ def use_gtk_python():
         os.execv(python, [python, str(Path(__file__).resolve()), *sys.argv[1:]])
 
 
+EXPORT_RESPONSE = 1  # GTK reserves negative numbers for its own responses
 PICKER_HINT = "↑ ↓ move    Space tick    Enter restore    Esc cancel"
 
 
@@ -317,6 +320,8 @@ def build_picker(rows):
     Gdk, Gtk, Pango = load_gtk()
     dialog = Gtk.Dialog(title="Claude Restore")
     dialog.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Restore", Gtk.ResponseType.OK)
+    export_button = dialog.add_button("_Export…", EXPORT_RESPONSE)
+    dialog.get_action_area().set_child_secondary(export_button, True)  # left side
     dialog.set_default_response(Gtk.ResponseType.OK)
     dialog.set_default_size(1000, 560)
     dialog.set_position(Gtk.WindowPosition.CENTER)
@@ -376,11 +381,83 @@ def picked_ids(tree, store):
     return [store[path][4]] if path is not None else []
 
 
+def message_dialog(parent, buttons, text, detail):
+    _, Gtk, _ = load_gtk()
+    return Gtk.MessageDialog(transient_for=parent, modal=True, buttons=buttons,
+                             text=text, secondary_text=detail, title="Claude Restore")
+
+
+def ask(parent, buttons, text, detail):
+    dialog = message_dialog(parent, buttons, text, detail)
+    response = dialog.run()
+    dialog.destroy()
+    return response
+
+
+def archive_with_progress(parent):
+    """Run create_archive in a thread, so the window keeps responding."""
+    _, Gtk, _ = load_gtk()
+    from gi.repository import GLib
+
+    progress = message_dialog(parent, Gtk.ButtonsType.NONE, "Exporting…",
+                              "Zipping your conversations.")
+    outcome = []
+
+    def work():
+        try:
+            outcome.append(create_archive())
+        except Exception as error:  # reported by the caller, on the GTK thread
+            outcome.append(error)
+        GLib.idle_add(progress.response, Gtk.ResponseType.OK)
+
+    threading.Thread(target=work).start()
+    while not outcome:  # Esc closes the dialog's loop, but not the export
+        progress.run()
+    progress.destroy()
+    return outcome[0]
+
+
+def open_for_upload(target):
+    """Open Google Drive and the zip's folder, ready to drag one to the other."""
+    try:
+        for place in (DRIVE_URL, str(target.parent)):
+            subprocess.run(["xdg-open", place], check=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as error:
+        log(f"FAILED to open the folder or Google Drive: {error}")
+        return False
+    return True
+
+
+def export_from_picker(parent):
+    _, Gtk, _ = load_gtk()
+    if ask(parent, Gtk.ButtonsType.OK_CANCEL, "Export all conversations to a zip?",
+           "The zip is not encrypted. It holds your full conversations, including any "
+           "passwords, keys or private code in them.\n\nGoogle Drive and the zip's folder "
+           "will then open, so you can drag the zip in. Nothing is uploaded until you do."
+           ) != Gtk.ResponseType.OK:
+        return
+    result = archive_with_progress(parent)
+    if isinstance(result, Exception):
+        ask(parent, Gtk.ButtonsType.OK, "Export failed", str(result))
+        return
+    target, count = result
+    detail = f"{target}\n{count} files, {target.stat().st_size / 1e6:.1f} MB\n\n"
+    if open_for_upload(target):
+        detail += "Drag this file from the folder window into Google Drive."
+    else:
+        detail += f"Could not open everything. Upload the file yourself at {DRIVE_URL}"
+    ask(parent, Gtk.ButtonsType.OK, "Zip created", detail)
+
+
 def run_picker(rows):
     """Show the dialog; return the chosen ids, or [] when cancelled."""
     _, Gtk, _ = load_gtk()
     dialog, tree, store = build_picker(rows)
-    chosen = picked_ids(tree, store) if dialog.run() == Gtk.ResponseType.OK else []
+    response = dialog.run()
+    while response == EXPORT_RESPONSE:  # the list and its ticks stay as they were
+        export_from_picker(dialog)
+        response = dialog.run()
+    chosen = picked_ids(tree, store) if response == Gtk.ResponseType.OK else []
     dialog.destroy()
     return chosen
 
@@ -440,39 +517,41 @@ def show():
         print(f"  {s['sessionId']}  {s.get('name')}  {s['cwd']}")
 
 
-def export(output=None, remote=None):
-    """Zip every transcript and, if asked, upload the zip with rclone."""
-    if remote and not shutil.which("rclone"):
-        print("--upload needs rclone: https://rclone.org/drive/", file=sys.stderr)
-        return 1
+def create_archive(output=None):
+    """Zip every transcript; return (zip path, file count) or raise OSError."""
     projects = CLAUDE_DIR / "projects"
     files = [p for p in sorted(projects.rglob("*")) if p.is_file() and not p.is_symlink()]
     if not files:
-        print(f"Nothing to export in {projects}", file=sys.stderr)
-        return 1
+        raise FileNotFoundError(f"nothing to export in {projects}")
     name = time.strftime("claude-sessions-%Y%m%d-%H%M%S.zip")
     target = Path(output).expanduser() if output else Path.home() / name
     if target.is_dir():
         target = target / name
-    try:
-        # Transcripts can hold secrets: owner-only, and never overwrite a file.
-        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except OSError as error:
-        print(f"Cannot create {target}: {error.strerror}", file=sys.stderr)
-        return 1
+    # Transcripts can hold secrets: owner-only, and never overwrite a file.
+    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as handle, zipfile.ZipFile(
             handle, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False
         ) as archive:
             for path in files:
                 archive.write(path, path.relative_to(CLAUDE_DIR))
-    except BaseException as error:
+    except BaseException:
         target.unlink()  # a partial zip must not pass for a backup
-        if not isinstance(error, OSError):
-            raise
+        raise
+    return target, len(files)
+
+
+def export(output=None, remote=None):
+    """Zip every transcript and, if asked, upload the zip with rclone."""
+    if remote and not shutil.which("rclone"):
+        print("--upload needs rclone: https://rclone.org/drive/", file=sys.stderr)
+        return 1
+    try:
+        target, count = create_archive(output)
+    except OSError as error:
         print(f"Export failed: {error}", file=sys.stderr)
         return 1
-    print(f"Exported {len(files)} files to {target} ({target.stat().st_size / 1e6:.1f} MB)")
+    print(f"Exported {count} files to {target} ({target.stat().st_size / 1e6:.1f} MB)")
     print("It is not encrypted and holds full conversations, including any secrets in them.")
     if remote:
         if subprocess.run(["rclone", "copy", str(target), remote], check=False).returncode:
