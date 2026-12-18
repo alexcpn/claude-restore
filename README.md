@@ -23,13 +23,33 @@ sudo apt install gnome-terminal python3-gi gir1.2-gtk-3.0
 
 ## Install
 
+With [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv tool install git+https://github.com/alexcpn/claude-restore
+claude-restore install
+```
+
+With [pipx](https://pipx.pypa.io/):
+
+```bash
+pipx install git+https://github.com/alexcpn/claude-restore
+claude-restore install
+```
+
+Plain `pip install git+https://github.com/alexcpn/claude-restore` works inside a virtual environment that you keep. Recent Debian and Ubuntu releases block `pip` outside one, so use uv or pipx there.
+
+Or run it from a clone, with nothing to install. Use `python3 claude_restore.py` wherever this page says `claude-restore`:
+
 ```bash
 git clone https://github.com/alexcpn/claude-restore.git
 cd claude-restore
 python3 claude_restore.py install
 ```
 
-`install` records the absolute path of the script, so if you move the folder, run it again.
+The GTK bindings come from your system packages, not from pip. uv and pipx environments cannot see those, so the picker runs under `/usr/bin/python3` when needed.
+
+`claude-restore install` records the absolute path of the program. Run it again if you move the clone, or if the tool is reinstalled under a different Python version.
 
 It creates three things, all in your home directory:
 
@@ -58,10 +78,10 @@ From a terminal:
 
 | Command | What it does |
 | --- | --- |
-| `python3 claude_restore.py restore` | Opens the checkbox picker |
-| `python3 claude_restore.py list` | Shows running sessions and the previous boot's sessions |
-| `python3 claude_restore.py auto-restore --dry-run` | Shows what the login step would reopen |
-| `python3 claude_restore.py auto-restore --force` | Reopens the previous boot's sessions again |
+| `claude-restore restore` | Opens the checkbox picker |
+| `claude-restore list` | Shows running sessions and the previous boot's sessions |
+| `claude-restore auto-restore --dry-run` | Shows what the login step would reopen |
+| `claude-restore auto-restore --force` | Reopens the previous boot's sessions again |
 
 The picker leaves out headless (`sdk-cli`) runs, sessions that are already running, and sessions whose folder no longer exists.
 
@@ -70,11 +90,12 @@ After a reboot, auto-restore reopens each boot's sessions only once. A session h
 ## Uninstall
 
 ```bash
-python3 claude_restore.py uninstall
+claude-restore uninstall
+uv tool uninstall claude-restore    # or: pipx uninstall claude-restore
 rm -rf ~/.local/state/claude-restore
 ```
 
-`uninstall` removes the timer and both launcher entries. The second line removes the saved snapshots and log.
+Run `claude-restore uninstall` first: it removes the timer and both launcher entries, which uv and pipx do not know about. The last line removes the saved snapshots and log.
 
 ## Limitations
 
