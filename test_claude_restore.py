@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -211,6 +212,28 @@ class RestoreTest(unittest.TestCase):
         with mock.patch.object(cr.sys, "executable", "/venv/python"), \
                 mock.patch.object(cr.subprocess, "run", side_effect=results):
             self.assertEqual(cr.gtk_python(), "/usr/bin/python3")
+
+    def test_export_zips_transcripts_privately_and_never_overwrites(self):
+        self.add_transcript("a")
+        target = self.root / "out.zip"
+        self.assertEqual(cr.export(target), 0)
+        self.assertEqual(zipfile.ZipFile(target).namelist(), ["projects/p/a.jsonl"])
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        before = target.read_bytes()
+        self.assertEqual(cr.export(target), 1)
+        self.assertEqual(target.read_bytes(), before)
+
+    def test_export_uploads_with_rclone_and_reports_failure(self):
+        self.add_transcript("a")
+        for code in (0, 1):
+            target = self.root / f"out{code}.zip"
+            with mock.patch.object(cr.shutil, "which", return_value="/usr/bin/rclone"), \
+                    mock.patch.object(cr.subprocess, "run",
+                                      return_value=mock.Mock(returncode=code)) as run:
+                self.assertEqual(cr.export(target, "gdrive:claude"), code)
+            self.assertEqual(run.call_args.args[0],
+                             ["rclone", "copy", str(target), "gdrive:claude"])
+            self.assertTrue(target.exists())
 
 
 if __name__ == "__main__":
