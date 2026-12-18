@@ -186,5 +186,32 @@ class RestoreTest(unittest.TestCase):
             self.assertEqual(cr.pick(), 1)
         run.assert_not_called()
 
+    def install_with(self, script, gtk_python):
+        paths = {"SYSTEMD_DIR": self.root / "systemd",
+                 "AUTOSTART": self.root / "autostart/a.desktop",
+                 "LAUNCHER": self.root / "apps/l.desktop"}
+        with mock.patch.multiple(cr, __file__=script, **paths), \
+                mock.patch.object(cr, "gtk_python", return_value=gtk_python), \
+                mock.patch.object(cr.subprocess, "run"):
+            return cr.install(), paths
+
+    def test_install_uses_the_python_that_has_gtk(self):
+        result, paths = self.install_with("/tools/claude_restore.py", "/sys/python3")
+        self.assertEqual(result, 0)
+        for path in (paths["SYSTEMD_DIR"] / cr.SERVICE, paths["AUTOSTART"], paths["LAUNCHER"]):
+            self.assertIn('=/sys/python3 "/tools/claude_restore.py" ', path.read_text())
+
+    def test_install_refuses_to_point_at_the_uv_cache(self):
+        result, paths = self.install_with("/c/uv/archive-v0/x/claude_restore.py", "/sys/python3")
+        self.assertEqual(result, 1)
+        self.assertFalse(paths["LAUNCHER"].exists())
+
+    def test_gtk_python_falls_back_to_system_python(self):
+        results = [mock.Mock(returncode=1), mock.Mock(returncode=0)]
+        with mock.patch.object(cr.sys, "executable", "/venv/python"), \
+                mock.patch.object(cr.subprocess, "run", side_effect=results):
+            self.assertEqual(cr.gtk_python(), "/usr/bin/python3")
+
+
 if __name__ == "__main__":
     unittest.main()

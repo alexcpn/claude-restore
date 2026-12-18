@@ -265,6 +265,35 @@ def recent_sessions(limit=PICKER_LIMIT):
     return found
 
 
+GTK_PROBE = (
+    "import gi; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk"
+)
+
+
+def gtk_python():
+    """Return a Python that has the GTK 3 bindings, or None.
+
+    uv and pipx install into an isolated environment, which cannot see the
+    distribution's PyGObject. This file needs only the standard library, so the
+    system Python can run it directly.
+    """
+    for python in (sys.executable, "/usr/bin/python3"):
+        try:
+            probe = subprocess.run([python, "-c", GTK_PROBE], capture_output=True, check=False)
+        except OSError:
+            continue
+        if probe.returncode == 0:
+            return python
+    return None
+
+
+def use_gtk_python():
+    """Restart under a Python with GTK if this one lacks it and another has it."""
+    python = gtk_python()
+    if python and python != sys.executable:
+        os.execv(python, [python, str(Path(__file__).resolve()), *sys.argv[1:]])
+
+
 PICKER_HINT = "↑ ↓ move    Space tick    Enter restore    Esc cancel"
 
 
@@ -412,10 +441,19 @@ def show():
 
 def install():
     script = Path(__file__).resolve()
+    if "archive-v0" in script.parts:  # uvx runs from uv's cache, which gets pruned
+        print("Run `uv tool install` first: uvx does not keep the program installed.",
+              file=sys.stderr)
+        return 1
+    python = gtk_python()
+    if python is None:
+        python = sys.executable
+        print("Warning: GTK 3 bindings not found, so the picker will not open. Install "
+              "python3-gi and gir1.2-gtk-3.0, then run install again.", file=sys.stderr)
     SYSTEMD_DIR.mkdir(parents=True, exist_ok=True)
     (SYSTEMD_DIR / SERVICE).write_text(
         "[Unit]\nDescription=Record running Claude Code sessions\n\n"
-        f"[Service]\nType=oneshot\nExecStart={sys.executable} \"{script}\" snapshot\n"
+        f"[Service]\nType=oneshot\nExecStart={python} \"{script}\" snapshot\n"
     )
     (SYSTEMD_DIR / TIMER).write_text(
         "[Unit]\nDescription=Record running Claude Code sessions every minute\n\n"
@@ -425,20 +463,21 @@ def install():
     AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
     AUTOSTART.write_text(
         "[Desktop Entry]\nType=Application\nName=Restore Claude Code sessions\n"
-        f"Exec={sys.executable} \"{script}\" auto-restore --delay 8\n"
+        f"Exec={python} \"{script}\" auto-restore --delay 8\n"
         "X-GNOME-Autostart-enabled=true\n"
     )
     LAUNCHER.parent.mkdir(parents=True, exist_ok=True)
     LAUNCHER.write_text(
         "[Desktop Entry]\nType=Application\nName=Claude Restore\n"
         "Comment=Reopen recent Claude Code sessions\n"
-        f"Exec={sys.executable} \"{script}\" restore\n"
+        f"Exec={python} \"{script}\" restore\n"
         "Icon=utilities-terminal\nTerminal=false\nCategories=Utility;\n"
         "Keywords=claude;restore;session;resume;\n"
     )
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     subprocess.run(["systemctl", "--user", "enable", "--now", TIMER], check=True)
     print(f"Installed {TIMER}, {AUTOSTART} and {LAUNCHER}")
+    return 0
 
 
 def uninstall():
@@ -468,10 +507,11 @@ def main():
     elif args.command == "list":
         show()
     elif args.command == "install":
-        install()
+        return install()
     elif args.command == "uninstall":
         uninstall()
     elif args.command == "restore":
+        use_gtk_python()
         return pick()
     else:
         return restore(args.dry_run, args.force, args.delay)

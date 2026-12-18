@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "claude-restore"
+version = "0.1.0"
+description = "Reopen Claude Code terminal sessions on Linux after a reboot, crash or accidental quit"
+readme = "README.md"
+requires-python = ">=3.8"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["claude", "claude-code", "gnome-terminal", "session", "restore"]
+classifiers = [
+    "Environment :: X11 Applications :: GTK",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+]
+# PyGObject is left out on purpose: PyPI has no wheels for it, so it would need
+# a compiler. The picker runs under the system Python, which already has it.
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/alexcpn/claude-restore"
+
+[project.scripts]
+claude-restore = "claude_restore:main"
