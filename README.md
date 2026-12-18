@@ -91,9 +91,11 @@ After a reboot, auto-restore reopens each boot's sessions only once. A session h
 
 ### Exporting conversations
 
-`export` zips everything in `~/.claude/projects/`. To restore it on another machine, unzip it inside `~/.claude`; sessions reopen only if their project folders exist at the same paths.
+In the picker, click **Export…**. It zips all your conversations into your home folder, then opens that folder and Google Drive in your browser, so you can drag the zip in. Nothing is uploaded until you do.
 
-For Google Drive, install [rclone](https://rclone.org/drive/) and run `rclone config` once to connect your account. To email the zip, attach it yourself; many providers, including Gmail, limit attachments to about 25 MB.
+From a terminal, `claude-restore export` makes the same zip. Both include everything in `~/.claude/projects/`. To restore it on another machine, unzip it inside `~/.claude`; sessions reopen only if their project folders exist at the same paths.
+
+To upload from the terminal with `--upload`, install [rclone](https://rclone.org/drive/) and run `rclone config` once to connect your account. To email the zip, attach it yourself; many providers, including Gmail, limit attachments to about 25 MB.
 
 **The zip is not encrypted.** It holds full conversations, including any passwords, keys or private code that appeared in them.
 
@@ -115,7 +117,7 @@ Only `gnome-terminal` is supported.
 
 ## Privacy and security
 
-- The tool makes no network connections, except that `export --upload` runs `rclone` to send the zip where you ask.
+- The tool makes no network connections, except that `export --upload` runs `rclone` to send the zip where you ask. **Export…** opens Google Drive in your browser, but uploads nothing itself.
 - It reads session metadata and transcript files locally, and shows only each session's title, folder and last-active time.
 - Snapshots in `~/.local/state/claude-restore/` contain session IDs, names and folder paths, but no conversation content. The `snapshots` folder is created with mode `0700`.
 - Terminal commands are built with `shlex` quoting, and no value from a transcript is run unquoted.
