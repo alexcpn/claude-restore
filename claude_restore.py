@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
@@ -439,6 +440,48 @@ def show():
         print(f"  {s['sessionId']}  {s.get('name')}  {s['cwd']}")
 
 
+def export(output=None, remote=None):
+    """Zip every transcript and, if asked, upload the zip with rclone."""
+    if remote and not shutil.which("rclone"):
+        print("--upload needs rclone: https://rclone.org/drive/", file=sys.stderr)
+        return 1
+    projects = CLAUDE_DIR / "projects"
+    files = [p for p in sorted(projects.rglob("*")) if p.is_file() and not p.is_symlink()]
+    if not files:
+        print(f"Nothing to export in {projects}", file=sys.stderr)
+        return 1
+    name = time.strftime("claude-sessions-%Y%m%d-%H%M%S.zip")
+    target = Path(output).expanduser() if output else Path.home() / name
+    if target.is_dir():
+        target = target / name
+    try:
+        # Transcripts can hold secrets: owner-only, and never overwrite a file.
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError as error:
+        print(f"Cannot create {target}: {error.strerror}", file=sys.stderr)
+        return 1
+    try:
+        with os.fdopen(descriptor, "wb") as handle, zipfile.ZipFile(
+            handle, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False
+        ) as archive:
+            for path in files:
+                archive.write(path, path.relative_to(CLAUDE_DIR))
+    except BaseException as error:
+        target.unlink()  # a partial zip must not pass for a backup
+        if not isinstance(error, OSError):
+            raise
+        print(f"Export failed: {error}", file=sys.stderr)
+        return 1
+    print(f"Exported {len(files)} files to {target} ({target.stat().st_size / 1e6:.1f} MB)")
+    print("It is not encrypted and holds full conversations, including any secrets in them.")
+    if remote:
+        if subprocess.run(["rclone", "copy", str(target), remote], check=False).returncode:
+            print(f"Upload failed; the zip is still at {target}", file=sys.stderr)
+            return 1
+        print(f"Uploaded to {remote}")
+    return 0
+
+
 def install():
     script = Path(__file__).resolve()
     if "archive-v0" in script.parts:  # uvx runs from uv's cache, which gets pruned
@@ -496,6 +539,10 @@ def main():
     commands.add_parser("install", help="enable the timer and login restore")
     commands.add_parser("uninstall", help="remove the timer and login restore")
     commands.add_parser("restore", help="choose recent sessions to reopen")
+    export_parser = commands.add_parser("export", help="zip all conversations")
+    export_parser.add_argument("output", nargs="?", help="zip file or folder (default: home)")
+    export_parser.add_argument("--upload", metavar="REMOTE",
+                               help="also copy it to an rclone remote, such as gdrive:claude")
     restore_parser = commands.add_parser("auto-restore", help="reopen previous-boot sessions")
     restore_parser.add_argument("--dry-run", action="store_true")
     restore_parser.add_argument("--force", action="store_true", help="restore again")
@@ -510,6 +557,8 @@ def main():
         return install()
     elif args.command == "uninstall":
         uninstall()
+    elif args.command == "export":
+        return export(args.output, args.upload)
     elif args.command == "restore":
         use_gtk_python()
         return pick()

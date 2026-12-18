@@ -82,10 +82,20 @@ From a terminal:
 | `claude-restore list` | Shows running sessions and the previous boot's sessions |
 | `claude-restore auto-restore --dry-run` | Shows what the login step would reopen |
 | `claude-restore auto-restore --force` | Reopens the previous boot's sessions again |
+| `claude-restore export [PATH]` | Zips all conversations, into your home folder by default |
+| `claude-restore export --upload gdrive:claude` | Also uploads the zip to Google Drive with rclone |
 
 The picker leaves out headless (`sdk-cli`) runs, sessions that are already running, and sessions whose folder no longer exists.
 
 After a reboot, auto-restore reopens each boot's sessions only once. A session has to be open for a timer run, about a minute, and have at least one message to be included. Sessions you quit more than about 150 seconds before the shutdown are not reopened automatically, but you can still get them from the picker.
+
+### Exporting conversations
+
+`export` zips everything in `~/.claude/projects/`. To restore it on another machine, unzip it inside `~/.claude`; sessions reopen only if their project folders exist at the same paths.
+
+For Google Drive, install [rclone](https://rclone.org/drive/) and run `rclone config` once to connect your account. To email the zip, attach it yourself; many providers, including Gmail, limit attachments to about 25 MB.
+
+**The zip is not encrypted.** It holds full conversations, including any passwords, keys or private code that appeared in them.
 
 ## Uninstall
 
@@ -105,7 +115,7 @@ Only `gnome-terminal` is supported.
 
 ## Privacy and security
 
-- The tool makes no network connections.
+- The tool makes no network connections, except that `export --upload` runs `rclone` to send the zip where you ask.
 - It reads session metadata and transcript files locally, and shows only each session's title, folder and last-active time.
 - Snapshots in `~/.local/state/claude-restore/` contain session IDs, names and folder paths, but no conversation content. The `snapshots` folder is created with mode `0700`.
 - Terminal commands are built with `shlex` quoting, and no value from a transcript is run unquoted.
